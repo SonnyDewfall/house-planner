@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Measurement fixer</title>
+<meta name="claude:search" content="A floor plan editor for correcting room, door, window and cupboard measurements on a three-floor house plan. Tap an element on the plan and type the real distances, such as the gap between a door and the nearest wall, and the drawing updates. Includes a tape-measure tool, undo, a list of changes and a copy button for the corrected numbers.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#101418);--panel:light-dark(#f4f6f8,#171d23);--line:light-dark(#dde2e8,#2a323b);
+--ink:light-dark(#101418,#e8edf2);--muted:light-dark(#5b6672,#9aa6b3);
+--floor:light-dark(#ffffff,#1c232b);--wall:light-dark(#2a323d,#a9b5c3);--fixture:light-dark(#cfd6de,#3a4450);
+--glass:light-dark(#bfe0f5,#23465e);--glass-line:light-dark(#3d86b8,#7cc0ee);
+--door-fill:light-dark(rgba(214,140,30,.13),rgba(226,161,58,.16));--door-line:light-dark(#b7791f,#e2a13a);
+--key:#ffd84a;--sel:light-dark(#0a66d8,#5aa7ff);--dim:light-dark(#c2410c,#ff8a4c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Manrope,system-ui,sans-serif;overflow-x:clip}
+header{padding:18px 16px 10px;max-width:1240px;margin:0 auto}
+h1{font-size:clamp(26px,4vw,38px);line-height:1.05;margin:0 0 6px;font-weight:700}
+header p{margin:0;color:var(--muted);max-width:70ch;font-size:15px}
+main{max-width:1240px;margin:0 auto;padding:0 16px 40px;display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:20px;align-items:start}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0 10px}
+.tabs{display:flex;gap:4px;background:var(--panel);padding:4px;border-radius:10px;border:1px solid var(--line)}
+button{font:inherit;font-size:15px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;min-height:44px;padding:0 14px;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:3px solid var(--sel);outline-offset:1px}
+.tabs button{border:0;background:transparent;font-weight:600}
+.tabs button[aria-pressed=true]{background:var(--bg);box-shadow:0 1px 3px rgba(0,0,0,.15)}
+button.on{background:var(--key);color:#101418;border-color:#e0b800;font-weight:700}
+button:disabled{opacity:.45;cursor:default}
+.plan{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px;position:relative}
+svg{display:block;width:100%;height:auto;max-height:78vh;touch-action:manipulation;user-select:none}
+.status{font-size:13px;color:var(--muted);margin-top:8px;min-height:20px}
+aside{display:grid;gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}
+.card h2{font-size:17px;margin:0 0 8px}
+.hint{color:var(--muted);font-size:14px;margin:0 0 10px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px}
+label{display:grid;gap:3px;font-size:13px;color:var(--muted)}
+label.full{grid-column:1/-1}
+input{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%;min-height:44px}
+.gap{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;margin-top:10px}
+.gap b{display:block;font-size:14px;margin-bottom:6px}
+.gap label input{border-color:var(--dim)}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.changes{margin:0;padding:0;list-style:none;font-size:14px;display:grid;gap:6px;max-height:320px;overflow:auto}
+.changes li{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+.changes .f{color:var(--muted);font-size:12px}
+.k{background:var(--key);color:#101418;font-weight:700;border-radius:6px;padding:0 6px}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;font-size:14px;z-index:9;max-width:calc(100vw - 32px)}
+textarea{width:100%;min-height:120px;font:12px/1.4 ui-monospace,monospace;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px}
+/* plan drawing */
+.wallpoly{fill:var(--wall);stroke:var(--wall);stroke-width:24;stroke-linejoin:miter}
+.roompoly{fill:var(--floor);cursor:pointer}
+.roompoly.stairs{fill:var(--fixture)}
+.fixture{fill:var(--fixture);stroke:var(--wall);stroke-width:1.5;cursor:pointer}
+.fixture.chimney{fill:var(--wall)}
+.opening{fill:var(--floor);cursor:pointer}
+.skylight{fill:var(--glass);fill-opacity:.35;stroke:var(--glass-line);stroke-width:1.3;stroke-dasharray:6 4;cursor:pointer}
+.window{stroke:var(--glass);stroke-width:10}
+.window2{stroke:var(--glass-line);stroke-width:1.6}
+.hit{stroke:transparent;stroke-width:26;cursor:pointer}
+.doorgap{stroke:var(--floor);stroke-width:23}
+.swing{fill:var(--door-fill);stroke:var(--door-line);stroke-width:1.3;stroke-dasharray:5 4;cursor:pointer}
+.leaf{stroke:var(--door-line);stroke-width:3;stroke-linecap:round;pointer-events:none}
+.rlabel{fill:var(--ink);text-anchor:middle;pointer-events:none;font-weight:700}
+.rdim{fill:var(--muted);text-anchor:middle;pointer-events:none}
+.selected{stroke:var(--sel)!important;stroke-width:4!important;stroke-dasharray:none!important}
+.roompoly.selected{fill:color-mix(in srgb,var(--sel) 10%,var(--floor))}
+.dimline{stroke:var(--dim);stroke-width:2;fill:none}
+.dimtext{fill:var(--dim);font-weight:700;text-anchor:middle;paint-order:stroke;stroke:var(--bg);stroke-width:4px}
+.mpt{fill:var(--dim)}
+</style>
+</head>
+<body>
+<header>
+  <h1>Fix the plan’s measurements</h1>
+  <p>Tap a room, door, window or cupboard and type the real numbers. For doors and windows, the orange fields are the gaps to the walls on each side, so the 80 cm beside the wardrobe door goes straight in. Everything you change is saved for both of you. When you’re done, ask Claude to copy the changes into the planner.</p>
+</header>
+<main>
+  <section>
+    <div class="bar">
+      <div class="tabs" id="tabs" role="group" aria-label="Floor"></div>
+      <button id="measure" type="button" aria-pressed="false">Tape measure</button>
+      <button id="undo" type="button" disabled>Undo</button>
+    </div>
+    <div class="plan"><svg id="svg" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Floor plan"></svg></div>
+    <div class="status" id="status">Loading saved changes…</div>
+  </section>
+  <aside>
+    <div class="card" id="insp"></div>
+    <div class="card">
+      <h2>Changes so far</h2>
+      <ul class="changes" id="changes"></ul>
+      <div class="row">
+        <button id="copy" type="button">Copy changes</button>
+        <button id="reset" type="button">Reset this floor</button>
+      </div>
+      <div id="confirm" hidden class="gap"><b>Put this floor back to the original numbers?</b><div class="row"><button id="resetyes" type="button" class="on">Yes, reset</button><button id="resetno" type="button">Cancel</button></div></div>
+      <textarea id="copybox" hidden readonly aria-label="Changes to copy"></textarea>
+    </div>
+  </aside>
+</main>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+{
+const R = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+const FLOORS = [
+  {
+    id: 'ground', name: 'Ground', area: '56.8 m²',
+    rooms: [
+      { name: 'Kitchen / Breakfast', dims: '5.30 × 4.60 m max', poly: [[225,0],[460,0],[460,530],[0,530],[0,191],[225,191]], label: [215, 360] },
+      { name: 'Dining Room', dims: '3.83 × 3.07 m', poly: R(0, 540, 307, 383) },
+      { name: 'Living Room', dims: '4.15 × 3.84 m', poly: [[0,933],[384,933],[384,1278],[276,1278],[276,1348],[64,1348],[64,1278],[0,1278]], label: [192, 1120] },
+      { name: 'Hall', poly: [[317,540],[382,540],[382,860],[460,860],[460,1278],[394,1278],[394,933],[317,933]], label: [427, 1080] },
+      { name: 'WC', dims: '1.51 × 0.68', poly: R(392, 540, 68, 151) },
+      { name: 'Stairs', stairs: true, poly: R(392, 701, 68, 149) },
+    ],
+    fixtures: [
+      { name: 'Kitchen units', kind: 'units', r: [400, 200, 60, 320] },
+      { name: 'Sink run', kind: 'units', r: [55, 191, 105, 60] },
+      { name: 'Chimney breast', kind: 'chimney', r: [0, 648, 35, 123] },
+      { name: 'Chimney breast', kind: 'chimney', r: [0, 1008, 35, 128] },
+    ],
+    windows: [[55,191,154,191],[50,535,144,535],[64,1348,276,1348],[64,1278,64,1348],[276,1278,276,1348]],
+    doors: [
+      { h: [262, 0], d: [1, 0], s: [0, -1], r: 52, ext: true, name: 'Garden doors' },
+      { h: [366, 0], d: [-1, 0], s: [0, -1], r: 52, ext: true, name: 'Garden doors' },
+      { h: [382, 530], d: [-1, 0], s: [0, -1], r: 62, name: 'Kitchen door' },
+      { h: [307, 783], d: [0, 1], s: [-1, 0], r: 75, name: 'Dining room door' },
+      { h: [384, 949], d: [0, 1], s: [-1, 0], r: 75, name: 'Living room door' },
+      { h: [382, 550], d: [0, 1], s: [-1, 0], r: 62, name: 'WC door' },
+      { h: [460, 1278], d: [-1, 0], s: [0, -1], r: 64, ext: true, name: 'Front door' },
+    ],
+    openings: [[26, 923, 255, 10], [392, 850, 68, 10]],
+    skylights: [[31, 250, 80, 227]],
+  },
+  {
+    id: 'first', name: 'First', area: '44.6 m²',
+    rooms: [
+      { name: 'Bathroom', dims: '2.95 × 2.38 m', poly: R(192, 0, 270, 295) },
+      { name: 'Bedroom 3', dims: '3.81 × 3.20 m', poly: R(0, 316, 320, 381) },
+      { name: 'Landing', poly: R(330, 305, 132, 402), label: [396, 655] },
+      { name: 'Stairs', stairs: true, nowall: true, poly: R(340, 316, 122, 284) },
+      { name: 'Bedroom 2', dims: '3.45 × 4.48 m', poly: R(0, 717, 462, 345) },
+    ],
+    fixtures: [
+      { name: 'Chimney breast', kind: 'chimney', r: [430, 75, 32, 135] },
+      { name: 'Chimney breast / cupboard', kind: 'chimney', r: [0, 336, 41, 235] },
+      { name: 'Chimney breast', kind: 'chimney', r: [0, 807, 30, 141] },
+      { name: 'Corner cupboard & shelves', kind: 'units', poly: [[240,316],[320,316],[320,401]] },
+      { name: 'Alcove cupboard', kind: 'units', r: [0, 722, 25, 80] },
+      { name: 'Alcove cupboard', kind: 'units', r: [0, 960, 25, 97] },
+    ],
+    windows: [[264,0,382,0],[60,316,156,316],[71,1062,165,1062],[292,1062,392,1062]],
+    doors: [
+      { h: [460, 295], d: [-1, 0], s: [0, -1], r: 72, name: 'Bathroom door' },
+      { h: [320, 597], d: [0, 1], s: [-1, 0], r: 75, name: 'Bedroom 3 door' },
+      { h: [335, 717], d: [1, 0], s: [0, 1], r: 75, name: 'Bedroom 2 door' },
+      { h: [41, 345], d: [0, 1], s: [1, 0], r: 50, cupboard: true, name: 'Cupboard door' },
+      { h: [25, 722], d: [0, 1], s: [1, 0], r: 40, cupboard: true, name: 'Cupboard door' },
+      { h: [25, 802], d: [0, -1], s: [1, 0], r: 40, cupboard: true, name: 'Cupboard door' },
+      { h: [25, 985], d: [0, 1], s: [1, 0], r: 50, cupboard: true, name: 'Cupboard door' },
+      { h: [240, 316], d: [0.685, 0.728], s: [-0.728, 0.685], r: 58, cupboard: true, name: 'Corner cupboard door' },
+      { h: [320, 401], d: [-0.685, -0.728], s: [-0.728, 0.685], r: 58, cupboard: true, name: 'Corner cupboard door' },
+    ],
+    openings: [],
+  },
+  {
+    id: 'second', name: 'Second', area: '22.5 m²',
+    rooms: [
+      { name: 'En-suite', dims: '2.52 × 1.02 m', poly: R(0, 0, 102, 252) },
+      { name: 'Bedroom 1', dims: '4.78 × 3.72 m max', poly: [[112,0],[372,0],[372,478],[0,478],[0,262],[112,262]], label: [205, 330] },
+      { name: 'Stairs', stairs: true, poly: R(382, 0, 98, 252) },
+      { name: 'Walk-in wardrobe', dims: '2.16 × 0.98', poly: R(382, 262, 98, 216) },
+    ],
+    fixtures: [],
+    windows: [[20,0,90,0],[67,478,143,478],[240,478,310,478]],
+    doors: [
+      { h: [150, 0], d: [1, 0], s: [0, 1], r: 70, ext: true, name: 'Juliet balcony doors' },
+      { h: [290, 0], d: [-1, 0], s: [0, 1], r: 70, ext: true, name: 'Juliet balcony doors' },
+      { h: [112, 90], d: [0, 1], s: [1, 0], r: 80, name: 'En-suite door' },
+      { h: [372, 385], d: [0, 1], s: [-1, 0], r: 75, name: 'Wardrobe door' },
+    ],
+    openings: [[372, 0, 10, 90]],
+    note: 'Juliet balcony at the rear. Part of this floor has restricted head height.',
+  },
+];
+
+const ORIG = JSON.parse(JSON.stringify(FLOORS));
+const KINDS = { rooms: 'Room', doors: 'Door', windows: 'Window', fixtures: 'Fixture', openings: 'Opening', skylights: 'Roof light' };
+const $ = (i) => document.getElementById(i);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const rnd = (v) => Math.round(v * 10) / 10;
+const NS = 'http://www.w3.org/2000/svg';
+
+let state = { floors: JSON.parse(JSON.stringify(FLOORS)), fi: 2, sel: null, measure: false, mpts: [] };
+let undo = [], db = null, ready = false, lastSaved = {}, saveT = {};
+try { const f = localStorage.getItem('hm-floor'); if (f !== null && FLOORS[+f]) state.fi = +f; } catch (e) {}
+const floor = () => state.floors[state.fi];
+
+function bbox(poly) { const xs = poly.map(p => p[0]), ys = poly.map(p => p[1]); const x = Math.min(...xs), y = Math.min(...ys); return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y }; }
+function isRect(p) { if (p.length !== 4) return false; const b = bbox(p); return JSON.stringify(p) === JSON.stringify(R(b.x, b.y, b.w, b.h)); }
+function elName(k, i, el) {
+  if (k === 'rooms' || k === 'fixtures' || k === 'doors') return el.name;
+  const same = (floor()[k] || []).length > 1 ? ' ' + (i + 1) : '';
+  return KINDS[k] + same;
+}
+// segment of a door/window
+function seg(k, el) {
+  if (k === 'doors') return [el.h, [el.h[0] + el.d[0] * el.r, el.h[1] + el.d[1] * el.r]];
+  if (k === 'windows') return [[el[0], el[1]], [el[2], el[3]]];
+  return null;
+}
+// walls each side of a door/window, measured inside each room it touches
+function gaps(k, el) {
+  const s = seg(k, el); if (!s) return [];
+  const [a, b] = s, vert = Math.abs(a[0] - b[0]) < 0.5, horiz = Math.abs(a[1] - b[1]) < 0.5;
+  if (!vert && !horiz) return [];
+  const ax = vert ? 1 : 0, cx = vert ? 0 : 1;
+  const lo = Math.min(a[ax], b[ax]), hi = Math.max(a[ax], b[ax]), line = a[cx];
+  const out = [], seen = new Set();
+  for (const room of floor().rooms) {
+    if (room.stairs && room.nowall) continue;
+    const p = room.poly;
+    for (let i = 0; i < p.length; i++) {
+      const q = p[i], r = p[(i + 1) % p.length];
+      if (Math.abs(q[cx] - r[cx]) > 0.5) continue;
+      if (Math.abs(q[cx] - line) > 14) continue;
+      const s0 = Math.min(q[ax], r[ax]), s1 = Math.max(q[ax], r[ax]);
+      if (s1 < lo + 1 || s0 > hi - 1) continue;
+      const key = room.name + s0 + '/' + s1;
+      if (seen.has(key)) continue; seen.add(key);
+      const bb = bbox(p), side = Math.sign((bb[cx ? 'y' : 'x'] + bb[cx ? 'h' : 'w'] / 2) - q[cx]) || 1;
+      out.push({ room: room.name, s0, s1, lo, hi, ax, edge: q[cx], side,
+        names: vert ? ['rear wall (top of plan)', 'front wall (bottom of plan)'] : ['left-hand wall', 'right-hand wall'] });
+    }
+  }
+  return out;
+}
+function shift(k, el, axis, delta) {
+  if (k === 'doors') el.h[axis] = rnd(el.h[axis] + delta);
+  else if (k === 'windows') { el[axis] = rnd(el[axis] + delta); el[axis + 2] = rnd(el[axis + 2] + delta); }
+}
+
+// ---------- drawing ----------
+function draw() {
+  const f = floor(), svg = $('svg');
+  const all = f.rooms.flatMap(r => r.poly), bb = bbox(all), m = 60;
+  svg.setAttribute('viewBox', `${bb.x - m} ${bb.y - m} ${bb.w + 2 * m} ${bb.h + 2 * m}`);
+  const fs = Math.max(bb.w, bb.h) / 34, sel = state.sel;
+  const isSel = (k, i) => sel && sel.k === k && sel.i === i ? ' selected' : '';
+  const pts = (p) => p.map(q => q.join(',')).join(' ');
+  let h = '';
+  for (const r of f.rooms) if (!r.nowall) h += `<polygon class="wallpoly" points="${pts(r.poly)}"/>`;
+  f.rooms.forEach((r, i) => { h += `<polygon class="roompoly${r.stairs ? ' stairs' : ''}${isSel('rooms', i)}" data-k="rooms" data-i="${i}" points="${pts(r.poly)}"/>`; });
+  (f.openings || []).forEach((o, i) => { h += `<rect class="opening${isSel('openings', i)}" data-k="openings" data-i="${i}" x="${o[0]}" y="${o[1]}" width="${o[2]}" height="${o[3]}"/>`; });
+  (f.fixtures || []).forEach((x, i) => {
+    const cls = `fixture${x.kind === 'chimney' ? ' chimney' : ''}${isSel('fixtures', i)}`;
+    h += x.poly ? `<polygon class="${cls}" data-k="fixtures" data-i="${i}" points="${pts(x.poly)}"/>`
+      : `<rect class="${cls}" data-k="fixtures" data-i="${i}" x="${x.r[0]}" y="${x.r[1]}" width="${x.r[2]}" height="${x.r[3]}"/>`;
+  });
+  (f.skylights || []).forEach((s, i) => { h += `<rect class="skylight${isSel('skylights', i)}" data-k="skylights" data-i="${i}" x="${s[0]}" y="${s[1]}" width="${s[2]}" height="${s[3]}"/>`; });
+  (f.windows || []).forEach((w, i) => {
+    h += `<line class="window${isSel('windows', i)}" x1="${w[0]}" y1="${w[1]}" x2="${w[2]}" y2="${w[3]}"/><line class="window2" x1="${w[0]}" y1="${w[1]}" x2="${w[2]}" y2="${w[3]}"/>`;
+    h += `<line class="hit" data-k="windows" data-i="${i}" x1="${w[0]}" y1="${w[1]}" x2="${w[2]}" y2="${w[3]}"/>`;
+  });
+  f.doors.forEach((d, i) => {
+    const [a, b] = seg('doors', d), o = [d.h[0] + d.s[0] * d.r, d.h[1] + d.s[1] * d.r];
+    const sweep = (d.d[0] * d.s[1] - d.d[1] * d.s[0]) > 0 ? 1 : 0;
+    if (!d.cupboard) h += `<line class="doorgap" x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}"/>`;
+    h += `<path class="swing${isSel('doors', i)}" data-k="doors" data-i="${i}" d="M${a[0]} ${a[1]}L${b[0]} ${b[1]}A${d.r} ${d.r} 0 0 ${sweep} ${o[0]} ${o[1]}Z"/>`;
+    h += `<line class="leaf" x1="${a[0]}" y1="${a[1]}" x2="${o[0]}" y2="${o[1]}"/>`;
+    h += `<line class="hit" data-k="doors" data-i="${i}" x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}"/>`;
+  });
+  f.rooms.forEach((r) => {
+    const b = bbox(r.poly), c = r.label && !isRect(r.poly) ? r.label : [b.x + b.w / 2, b.y + b.h / 2];
+    const small = b.w < 120 || b.h < 120, f2 = small ? fs * 0.7 : fs;
+    h += `<text class="rlabel" x="${c[0]}" y="${c[1] - f2 * 0.2}" font-size="${f2}">${esc(r.name)}</text>`;
+    h += `<text class="rdim" x="${c[0]}" y="${c[1] + f2 * 1}" font-size="${f2 * 0.8}">${rnd(b.w)} × ${rnd(b.h)}</text>`;
+  });
+  // dimension lines for the selected door/window
+  if (sel && (sel.k === 'doors' || sel.k === 'windows')) {
+    const el = f[sel.k][sel.i];
+    gaps(sel.k, el).forEach((g, n) => {
+      const off = g.edge + g.side * (20 + n * 26);
+      const P = (along) => g.ax === 1 ? [off, along] : [along, off];
+      for (const [p0, p1] of [[g.s0, g.lo], [g.hi, g.s1]]) {
+        if (p1 - p0 < 0.5) continue;
+        const A = P(p0), B = P(p1), mid = P((p0 + p1) / 2);
+        h += `<line class="dimline" x1="${A[0]}" y1="${A[1]}" x2="${B[0]}" y2="${B[1]}" marker-start="url(#tk)" marker-end="url(#tk)"/>`;
+        const tx = g.ax === 1 ? mid[0] + g.side * fs * 1.2 : mid[0], ty = g.ax === 1 ? mid[1] + fs * 0.35 : mid[1] + g.side * fs * 1.1 + fs * 0.35;
+        h += `<text class="dimtext" x="${tx}" y="${ty}" font-size="${fs * 0.85}">${rnd(p1 - p0)}</text>`;
+      }
+    });
+  }
+  // tape measure
+  if (state.mpts.length) {
+    const [a, b] = state.mpts;
+    h += `<circle class="mpt" cx="${a[0]}" cy="${a[1]}" r="${fs * 0.25}"/>`;
+    if (b) {
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      h += `<line class="dimline" x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}"/><circle class="mpt" cx="${b[0]}" cy="${b[1]}" r="${fs * 0.25}"/>`;
+      h += `<text class="dimtext" x="${(a[0] + b[0]) / 2}" y="${(a[1] + b[1]) / 2 - fs * 0.4}" font-size="${fs}">${rnd(len)} cm</text>`;
+    }
+  }
+  svg.innerHTML = `<defs><marker id="tk" viewBox="-1 -5 2 10" markerWidth="2" markerHeight="10" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 -5V5" stroke="currentColor" style="stroke:var(--dim)" stroke-width="2"/></marker></defs>` + h;
+}
+
+// ---------- inspector ----------
+function num(id, label, val, cls) { return `<label class="${cls || ''}">${label}<input id="${id}" type="number" step="1" inputmode="decimal" value="${rnd(val)}"></label>`; }
+function inspector() {
+  const box = $('insp'), sel = state.sel, f = floor();
+  if (state.measure) { box.innerHTML = `<h2>Tape measure</h2><p class="hint">Tap two points on the plan to measure between them. Points snap to room corners when you tap near one. Tap again to start a new measurement.</p>`; return; }
+  if (!sel) { box.innerHTML = `<h2>Nothing selected</h2><p class="hint">Tap a room, door, window, cupboard or chimney breast on the plan. Sizes are in cm. Across goes left to right; down goes from the back of the house (top) to the front (bottom).</p>`; return; }
+  const el = f[sel.k][sel.i], name = elName(sel.k, sel.i, el);
+  let h = `<h2>${esc(name)}</h2>`;
+  if (sel.k === 'rooms' || (sel.k === 'fixtures' && el.poly)) {
+    const p = el.poly;
+    if (isRect(p)) {
+      const b = bbox(p);
+      h += `<div class="grid">${num('rw', 'Width (across)', b.w)}${num('rd', 'Depth (down)', b.h)}${num('rx', 'Left edge', b.x)}${num('ry', 'Top edge', b.y)}</div>`;
+      h += `<p class="hint" style="margin-top:10px">Doors and windows don’t move with the room. Adjust them afterwards if needed.</p>`;
+    } else {
+      h += `<p class="hint">Not a simple rectangle, so edit each corner, going round the shape.</p><div class="grid">`;
+      p.forEach((q, n) => { h += num('px' + n, `Corner ${n + 1} across`, q[0]) + num('py' + n, `Corner ${n + 1} down`, q[1]); });
+      h += `</div>`;
+    }
+  } else if (sel.k === 'doors') {
+    h += `<div class="grid">${num('dr', 'Door width', el.r, 'full')}</div>`;
+    const gs = gaps('doors', el);
+    gs.forEach((g, n) => { h += gapBox(g, n); });
+    if (!gs.length) h += `<div class="grid" style="margin-top:10px">${num('hx', 'Hinge across', el.h[0])}${num('hy', 'Hinge down', el.h[1])}</div>`;
+    h += `<div class="row"><button id="flipH" type="button">Move hinge to other end</button><button id="flipS" type="button">Swing the other way</button></div>`;
+  } else if (sel.k === 'windows') {
+    const len = Math.hypot(el[2] - el[0], el[3] - el[1]);
+    h += `<div class="grid">${num('wl', 'Window width', len, 'full')}</div>`;
+    gaps('windows', el).forEach((g, n) => { h += gapBox(g, n); });
+  } else {
+    const r = sel.k === 'fixtures' ? el.r : el;
+    h += `<div class="grid">${num('rw', 'Width (across)', r[2])}${num('rd', 'Depth (down)', r[3])}${num('rx', 'Left edge', r[0])}${num('ry', 'Top edge', r[1])}</div>`;
+  }
+  box.innerHTML = h;
+}
+function gapBox(g, n) {
+  return `<div class="gap"><b>Inside ${esc(g.room)}</b><div class="grid">${num('g' + n + 'a', 'Gap to ' + g.names[0], g.lo - g.s0)}${num('g' + n + 'b', 'Gap to ' + g.names[1], g.s1 - g.hi)}</div></div>`;
+}
+
+function commit(fn) {
+  const f = floor(), before = JSON.stringify(f);
+  fn(f);
+  if (JSON.stringify(f) === before) { inspector(); return; }
+  undo.push({ fi: state.fi, json: before }); if (undo.length > 100) undo.shift();
+  $('undo').disabled = false;
+  changed();
+}
+function changed() { draw(); inspector(); listChanges(); save(state.fi); }
+
+$('insp').addEventListener('change', (e) => {
+  const id = e.target.id, v = Number(e.target.value), sel = state.sel;
+  if (!sel || !Number.isFinite(v)) return;
+  if (!ready) { toast('Still loading the saved version. Try again in a moment.'); inspector(); return; }
+  commit((f) => {
+    const el = f[sel.k][sel.i];
+    if (id === 'rw' || id === 'rd' || id === 'rx' || id === 'ry') {
+      if ((id === 'rw' || id === 'rd') && v < 1) return;
+      if (sel.k === 'rooms' || el.poly) {
+        const b = bbox(el.poly), nb = { x: id === 'rx' ? v : b.x, y: id === 'ry' ? v : b.y, w: id === 'rw' ? v : b.w, h: id === 'rd' ? v : b.h };
+        el.poly = R(nb.x, nb.y, nb.w, nb.h);
+      } else {
+        const r = sel.k === 'fixtures' ? el.r : el, j = { rx: 0, ry: 1, rw: 2, rd: 3 }[id];
+        r[j] = v;
+      }
+    } else if (/^p[xy]\d+$/.test(id)) {
+      el.poly[+id.slice(2)][id[1] === 'x' ? 0 : 1] = v;
+    } else if (id === 'dr') { if (v >= 10) el.r = v; }
+    else if (id === 'hx') el.h[0] = v;
+    else if (id === 'hy') el.h[1] = v;
+    else if (id === 'wl') {
+      if (v < 10) return;
+      const len = Math.hypot(el[2] - el[0], el[3] - el[1]), ux = (el[2] - el[0]) / len, uy = (el[3] - el[1]) / len;
+      el[2] = rnd(el[0] + ux * v); el[3] = rnd(el[1] + uy * v);
+    } else if (/^g\d+[ab]$/.test(id)) {
+      if (v < 0) return;
+      const g = gaps(sel.k, el)[+id.slice(1, -1)]; if (!g) return;
+      const delta = id.endsWith('a') ? (g.s0 + v) - g.lo : (g.s1 - v) - g.hi;
+      shift(sel.k, el, g.ax, delta);
+    }
+  });
+});
+$('insp').addEventListener('click', (e) => {
+  const sel = state.sel; if (!sel || sel.k !== 'doors') return;
+  if (e.target.id !== 'flipH' && e.target.id !== 'flipS') return;
+  if (!ready) return;
+  commit((f) => {
+    const d = f.doors[sel.i];
+    if (e.target.id === 'flipH') { d.h = [rnd(d.h[0] + d.d[0] * d.r), rnd(d.h[1] + d.d[1] * d.r)]; d.d = d.d.map(v => -v); }
+    else d.s = d.s.map(v => -v);
+  });
+});
+
+// ---------- plan clicks ----------
+function svgPoint(e) {
+  const svg = $('svg'), pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
+  const p = pt.matrixTransform(svg.getScreenCTM().inverse()); return [p.x, p.y];
+}
+$('svg').addEventListener('click', (e) => {
+  if (state.measure) {
+    let p = svgPoint(e);
+    const corners = floor().rooms.flatMap(r => r.poly).concat(floor().doors.flatMap(d => seg('doors', d)));
+    let best = null, bd = 18;
+    for (const c of corners) { const dd = Math.hypot(c[0] - p[0], c[1] - p[1]); if (dd < bd) { bd = dd; best = c; } }
+    p = best ? [best[0], best[1]] : [Math.round(p[0]), Math.round(p[1])];
+    state.mpts = state.mpts.length === 1 ? [state.mpts[0], p] : [p];
+    draw(); return;
+  }
+  const t = e.target.closest('[data-k]');
+  state.sel = t ? { k: t.dataset.k, i: +t.dataset.i } : null;
+  draw(); inspector();
+});
+$('measure').addEventListener('click', () => {
+  state.measure = !state.measure; state.mpts = []; state.sel = null;
+  $('measure').classList.toggle('on', state.measure); $('measure').setAttribute('aria-pressed', state.measure);
+  draw(); inspector();
+});
+$('undo').addEventListener('click', () => {
+  const u = undo.pop(); if (!u) return;
+  state.floors[u.fi] = JSON.parse(u.json);
+  if (u.fi !== state.fi) setFloor(u.fi); else { state.sel = null; changed(); }
+  save(u.fi);
+  $('undo').disabled = !undo.length;
+});
+function setFloor(i) {
+  state.fi = i; state.sel = null; state.mpts = [];
+  try { localStorage.setItem('hm-floor', i); } catch (e) {}
+  tabs(); draw(); inspector(); listChanges();
+}
+function tabs() {
+  $('tabs').innerHTML = FLOORS.map((f, i) => `<button type="button" data-f="${i}" aria-pressed="${i === state.fi}">${esc(f.name === 'Second' ? 'Attic' : f.name)}</button>`).join('');
+}
+$('tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-f]'); if (b) setFloor(+b.dataset.f); });
+
+// ---------- changes list ----------
+const fmt = (v) => Array.isArray(v) ? (Array.isArray(v[0]) ? v.map(fmt).join(' ') : '(' + v.map(rnd).join(', ') + ')') : (typeof v === 'number' ? rnd(v) : String(v));
+function diffs(fi) {
+  const a = ORIG[fi], b = state.floors[fi], out = [];
+  for (const k of Object.keys(KINDS)) {
+    const A = a[k] || [], B = b[k] || [];
+    B.forEach((el, i) => {
+      if (JSON.stringify(el) === JSON.stringify(A[i])) return;
+      const name = (el && el.name) || KINDS[k] + ' ' + (i + 1);
+      let what;
+      if (k === 'doors') {
+        const parts = [];
+        const gs = gaps('doors', el);
+        if (el.r !== A[i].r) parts.push(`width ${A[i].r} → ${el.r}`);
+        if (JSON.stringify(el.h) !== JSON.stringify(A[i].h) || JSON.stringify(el.d) !== JSON.stringify(A[i].d)) {
+          if (gs[0]) parts.push(`now ${rnd(gs[0].lo - gs[0].s0)} cm from the ${gs[0].names[0]} and ${rnd(gs[0].s1 - gs[0].hi)} cm from the ${gs[0].names[1]} (${gs[0].room})`);
+          else parts.push(`hinge ${fmt(A[i].h)} → ${fmt(el.h)}`);
+        }
+        if (JSON.stringify(el.s) !== JSON.stringify(A[i].s)) parts.push('swings the other way');
+        what = parts.join('; ');
+      } else if (k === 'rooms' || (k === 'fixtures' && el.poly)) {
+        const p = el.poly, q = A[i].poly, bp = bbox(p), bq = bbox(q);
+        what = isRect(p) && isRect(q) ? `${rnd(bq.w)} × ${rnd(bq.h)} at (${bq.x}, ${bq.y}) → ${rnd(bp.w)} × ${rnd(bp.h)} at (${bp.x}, ${bp.y})` : `corners ${fmt(q)} → ${fmt(p)}`;
+      } else {
+        const p = k === 'fixtures' ? el.r : el, q = k === 'fixtures' ? A[i].r : A[i];
+        what = `${fmt(q)} → ${fmt(p)}`;
+      }
+      out.push({ k, i, name, what, el });
+    });
+  }
+  return out;
+}
+function listChanges() {
+  const all = state.floors.flatMap((f, fi) => diffs(fi).map(d => ({ ...d, fi })));
+  $('changes').innerHTML = all.length ? all.map(d => `<li><span class="f">${esc(FLOORS[d.fi].name === 'Second' ? 'Attic' : FLOORS[d.fi].name)}</span><br><b>${esc(d.name)}</b>: ${esc(d.what)}</li>`).join('')
+    : `<li>No changes yet.</li>`;
+  $('copy').disabled = !all.length;
+}
+$('copy').addEventListener('click', async () => {
+  const lines = ['Measurement changes for the house planner:'];
+  state.floors.forEach((f, fi) => diffs(fi).forEach(d => lines.push(`- ${FLOORS[fi].name} floor, ${d.name}: ${d.what}`)));
+  lines.push('', 'Data:', JSON.stringify(state.floors.map((f, fi) => ({ id: f.id, changes: diffs(fi).map(d => ({ list: d.k, index: d.i, value: d.el })) })).filter(x => x.changes.length)));
+  const txt = lines.join('\n');
+  const box = $('copybox'); box.value = txt; box.hidden = false;
+  try { await navigator.clipboard.writeText(txt); toast('Copied. Paste it to Claude.'); }
+  catch (e) { box.select(); toast('Select the text below and copy it.'); }
+});
+$('reset').addEventListener('click', () => { $('confirm').hidden = false; });
+$('resetno').addEventListener('click', () => { $('confirm').hidden = true; });
+$('resetyes').addEventListener('click', () => {
+  $('confirm').hidden = true;
+  commit((f) => { Object.assign(f, JSON.parse(JSON.stringify(ORIG[state.fi]))); });
+  state.sel = null; draw(); inspector();
+});
+
+let toastT;
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 2600); }
+
+// ---------- saving ----------
+const status = (s) => { $('status').textContent = s; };
+function save(fi) {
+  const id = state.floors[fi].id, json = JSON.stringify(state.floors[fi]);
+  if (!db) { try { localStorage.setItem('hm-local', JSON.stringify(state.floors)); } catch (e) {} status('Saved on this device only.'); return; }
+  clearTimeout(saveT[id]);
+  status('Saving…');
+  saveT[id] = setTimeout(async () => {
+    try { lastSaved[id] = json; await db.doc('floors/' + id).set({ json, at: Date.now() }); status('All changes saved and shared.'); }
+    catch (e) { status('Couldn’t save just now. Your change is still on screen; try again.'); }
+  }, 500);
+}
+function applyRemote(id, json) {
+  const fi = state.floors.findIndex(f => f.id === id); if (fi < 0 || lastSaved[id] === json) return;
+  let f; try { f = JSON.parse(json); } catch (e) { return; }
+  if (!f || !Array.isArray(f.rooms)) return;
+  if (JSON.stringify(state.floors[fi]) === json) return;
+  state.floors[fi] = f; lastSaved[id] = json;
+  if (fi === state.fi) {
+    const sel = state.sel;
+    if (sel && !(f[sel.k] && f[sel.k][sel.i])) state.sel = null;
+    draw();
+    if (!$('insp').contains(document.activeElement)) inspector();
+  }
+  listChanges();
+}
+
+tabs(); draw(); inspector(); listChanges();
+(async () => {
+  const timer = setTimeout(() => { if (!ready) { ready = true; status('Couldn’t reach the shared copy, so changes stay on this device for now.'); } }, 10000);
+  let api = null;
+  try { api = window.claude && await window.claude.use('db'); } catch (e) {}
+  if (!api) {
+    clearTimeout(timer); ready = true;
+    try { const s = JSON.parse(localStorage.getItem('hm-local') || 'null'); if (Array.isArray(s) && s.length === FLOORS.length) { state.floors = s; draw(); inspector(); listChanges(); } } catch (e) {}
+    status('Changes are saved on this device only.');
+    return;
+  }
+  db = api;
+  db.collection('floors').onSnapshot((snap) => {
+    for (const d of snap.docs) { const v = d.data(); if (v && typeof v.json === 'string') applyRemote(d.id, v.json); }
+    if (!ready && !(snap.metadata && snap.metadata.fromCache)) { ready = true; clearTimeout(timer); status('Up to date. Changes save automatically for both of you.'); }
+  }, () => { status('Lost touch with the shared copy. Refresh to try again.'); });
+})();
+}
+</script>
+</body>
+</html>
