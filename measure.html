@@ -78,7 +78,7 @@ textarea{width:100%;min-height:120px;font:12px/1.4 ui-monospace,monospace;backgr
 <body>
 <header>
   <h1>Fix the plan’s measurements</h1>
-  <p>Tap a room, door, window or cupboard and type the real numbers. For doors and windows, the orange fields are the gaps to the walls on each side, so the 80 cm beside the wardrobe door goes straight in. Everything you change is saved for both of you. When you’re done, ask Claude to copy the changes into the planner.</p>
+  <p>Pick a room, door, window or cupboard from the list (or tap it on the plan), then type the real measurement into its boxes. For doors and windows you can type the gap to the wall on each side. Changes save for both of you. When you’re done, ask Claude to copy them into the planner.</p>
 </header>
 <main>
   <section>
@@ -315,10 +315,18 @@ function draw() {
 function num(id, label, val, cls) { return `<label class="${cls || ''}">${label}<input id="${id}" type="number" step="1" inputmode="decimal" value="${rnd(val)}"></label>`; }
 function inspector() {
   const box = $('insp'), sel = state.sel, f = floor();
-  if (state.measure) { box.innerHTML = `<h2>Tape measure</h2><p class="hint">Tap two points on the plan to measure between them. Points snap to room corners when you tap near one. Tap again to start a new measurement.</p>`; return; }
-  if (!sel) { box.innerHTML = `<h2>Nothing selected</h2><p class="hint">Tap a room, door, window, cupboard or chimney breast on the plan. Sizes are in cm. Across goes left to right; down goes from the back of the house (top) to the front (bottom).</p>`; return; }
+  if (state.measure) { box.innerHTML = `<h2>Tape measure is on</h2><p class="hint">This only measures the drawing, it doesn’t change anything. Tap two points on the plan to see the distance between them.</p><button type="button" class="on" id="stopm">Stop measuring and edit sizes</button>`; return; }
+  if (!sel) {
+    let h = `<h2>What do you want to fix?</h2><p class="hint">Pick something below, or tap it on the plan. Sizes are in cm.</p>`;
+    for (const k of Object.keys(KINDS)) {
+      const list = f[k] || []; if (!list.length) continue;
+      h += `<p class="hint" style="margin:10px 0 4px;font-weight:700">${KINDS[k]}s</p><div class="row" style="margin-top:0">` +
+        list.map((el, i) => `<button type="button" data-pick="${k}:${i}">${esc(elName(k, i, el))}</button>`).join('') + `</div>`;
+    }
+    box.innerHTML = h; return;
+  }
   const el = f[sel.k][sel.i], name = elName(sel.k, sel.i, el);
-  let h = `<h2>${esc(name)}</h2>`;
+  let h = `<button type="button" id="back">‹ Back to the list</button><h2 style="margin-top:12px">${esc(name)}</h2><p class="hint">Type the real measurement in a box, then press Enter or Done.</p>`;
   if (sel.k === 'rooms' || (sel.k === 'fixtures' && el.poly)) {
     const p = el.poly;
     if (isRect(p)) {
@@ -393,6 +401,10 @@ $('insp').addEventListener('change', (e) => {
   });
 });
 $('insp').addEventListener('click', (e) => {
+  const pk = e.target.closest('[data-pick]');
+  if (pk) { const [k, i] = pk.dataset.pick.split(':'); select({ k, i: +i }); return; }
+  if (e.target.id === 'back') { select(null); return; }
+  if (e.target.id === 'stopm') { $('measure').click(); return; }
   const sel = state.sel; if (!sel || sel.k !== 'doors') return;
   if (e.target.id !== 'flipH' && e.target.id !== 'flipS') return;
   if (!ready) return;
@@ -419,12 +431,16 @@ $('svg').addEventListener('click', (e) => {
     draw(); return;
   }
   const t = e.target.closest('[data-k]');
-  state.sel = t ? { k: t.dataset.k, i: +t.dataset.i } : null;
-  draw(); inspector();
+  select(t ? { k: t.dataset.k, i: +t.dataset.i } : null);
 });
+function select(s) {
+  state.sel = s; draw(); inspector();
+  if (s && innerWidth < 900) $('insp').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+}
 $('measure').addEventListener('click', () => {
   state.measure = !state.measure; state.mpts = []; state.sel = null;
   $('measure').classList.toggle('on', state.measure); $('measure').setAttribute('aria-pressed', state.measure);
+  $('measure').textContent = state.measure ? 'Stop measuring' : 'Tape measure';
   draw(); inspector();
 });
 $('undo').addEventListener('click', () => {
